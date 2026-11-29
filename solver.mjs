@@ -98,39 +98,85 @@ export function initialize() {
   return tables;
 }
 const allowed=(f,last)=>f!==last&&!(last>=3&&f===last-3);
-export function solve(c,{firstOnly=true,nodeBudget=3000000}={}) {
-  const t=initialize(),path=[],p2=[],stack=[c];let best=null,nodes=0,stop=false;
+export function solve(c,{firstOnly=true,nodeBudget=3000000,upperBound=99,phase2Cap=12}={}) {
+  const t=initialize(),path=[],p2=[];let best=null,nodes=0,stop=false;
   function phase2(a,b,s,left,last) {
-    if(++nodes>nodeBudget&&!firstOnly&&best)return false;
+    if(++nodes>nodeBudget&&!firstOnly)return false;
     if(Math.max(t.cs[a*24+s],t.es[b*24+s])>left)return false;
     if(left===0)return a===0&&b===0&&s===0;
     for(let j=0;j<10;j++){const m=g1[j],f=(m/3)|0;if(!allowed(f,last))continue;p2.push(m);if(phase2(t.cp[a*10+j],t.ep[b*10+j],t.sp[s*10+j],left-1,f))return true;p2.pop();}
     return false;
   }
   function endpoint(depth,last) {
-    let v=stack[depth];
+    let v=c;for(const m of path)v=turn(v,m);
     const a=rank(v.cp),b=rank(v.ep.slice(0,8)),s=rank(v.ep.slice(8));
-    const max=best?best.length-depth-1:18;
+    const max=Math.min(firstOnly?18:phase2Cap,(best?best.length:upperBound)-depth-1);
     for(let d=Math.max(t.cs[a*24+s],t.es[b*24+s]);d<=max;d++) {
       p2.length=0;
-      if(phase2(a,b,s,d,last)){best=path.concat(p2);if(firstOnly)stop=true;return;}
-      if(nodes>nodeBudget&&best)return;
+      if(phase2(a,b,s,d,last)){best=normalize(path.concat(p2));if(firstOnly||best.length<=17)stop=true;return;}
+      if(nodes>nodeBudget&&!firstOnly)return;
     }
   }
   function phase1(a,b,s,left,last,depth) {
-    if(stop||(nodes>nodeBudget&&best))return;
+    if(stop||(nodes>nodeBudget&&!firstOnly))return;
     nodes++;
     if(Math.max(t.ts[a*495+s],t.fs[b*495+s])>left)return;
     if(left===0){if(a===0&&b===0&&s===sliceGoal)endpoint(depth,last);return;}
     for(let m=0;m<18;m++){const f=(m/3)|0;if(!allowed(f,last))continue;
       const aa=t.tw[a*18+m],bb=t.fl[b*18+m],ss=t.sl[s*18+m];
       if(Math.max(t.ts[aa*495+ss],t.fs[bb*495+ss])>left-1)continue;
-      path.push(m);stack[depth+1]=turn(stack[depth],m);phase1(aa,bb,ss,left-1,f,depth+1);path.pop();
-      if(stop||(nodes>nodeBudget&&best))return;
+      path.push(m);phase1(aa,bb,ss,left-1,f,depth+1);path.pop();
+      if(stop||(nodes>nodeBudget&&!firstOnly))return;
     }
   }
   const a=twist(c),b=flip(c),s=slice(c);
-  for(let d=Math.max(t.ts[a*495+s],t.fs[b*495+s]);d<=12;d++){phase1(a,b,s,d,-1,0);if(stop||(nodes>nodeBudget&&best))break;}
-  if(!best)throw Error('No two-phase solution');
+  for(let d=Math.max(t.ts[a*495+s],t.fs[b*495+s]);d<=(firstOnly?12:Math.min(16,upperBound-1));d++){phase1(a,b,s,d,-1,0);if(stop||(nodes>nodeBudget&&!firstOnly))break;}
+  if(!best&&firstOnly)throw Error('No two-phase solution');
+  return best;
+}
+// Opposite faces commute. Sort each axis run and add powers modulo four.
+export function normalize(seq) {
+  const out=[];
+  for(const m of seq) {
+    out.push(m);
+    let changed=true;
+    while(changed){changed=false;for(let i=1;i<out.length;i++){
+      const a=(out[i-1]/3)|0,b=(out[i]/3)|0;
+      if(a===b){const p=(out[i-1]%3+out[i]%3+2)%4;out.splice(i-1,2,...(p?[a*3+p-1]:[]));changed=true;break;}
+      if(a%3===b%3&&a>b){[out[i-1],out[i]]=[out[i],out[i-1]];changed=true;break;}
+    }}
+  }
+  return out;
+}
+function inverse(c) {
+  const out=identity();for(let i=0;i<8;i++){out.cp[c.cp[i]]=i;out.co[c.cp[i]]=(3-c.co[i])%3;}
+  for(let i=0;i<12;i++){out.ep[c.ep[i]]=i;out.eo[c.ep[i]]=c.eo[i];}return out;
+}
+// Three proper rotations send each of the three axes to the working U/D axis.
+const rotations=[v=>v,v=>[v[1],-v[0],v[2]],v=>[v[0],v[2],-v[1]]];
+function reorient(c,rot) {
+  const s=facelets(c),out=Array(54),map=normals.map(n=>normals.findIndex(w=>key(w)===key(rot(n))));
+  stickers.forEach((st,i)=>out[lookup.get(key(rot(st.p))+'/'+key(rot(st.n)))]=faces[map[faces.indexOf(s[i])]]);
+  return {cube:parse(out.join('')),back:map.map((_,i)=>map.indexOf(i))};
+}
+export function solveImproved(c,{nodeBudget=2400000}={}) {
+  let best=solve(c);
+  const probes=[];
+  const convert=(answer,back,inv)=>{
+    let mapped=answer.map(m=>back[(m/3)|0]*3+m%3);
+    if(inv)mapped=mapped.reverse().map(m=>((m/3)|0)*3+2-m%3);
+    return normalize(mapped);
+  };
+  for(const rot of rotations)for(let inv=0;inv<2;inv++) {
+    const {cube,back}=reorient(inv?inverse(c):c,rot);
+    probes.push({cube,back,inv});
+    const candidate=convert(solve(cube),back,inv);
+    if(candidate.length<best.length)best=candidate;
+  }
+  for(const {cube,back,inv} of probes) {
+    if(best.length<=17)return best;
+    const answer=solve(cube,{firstOnly:false,nodeBudget,upperBound:best.length});
+    if(answer){const mapped=convert(answer,back,inv);if(mapped.length<best.length)best=mapped;}
+  }
   return best;
 }
