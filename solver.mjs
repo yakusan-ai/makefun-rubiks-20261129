@@ -94,38 +94,42 @@ export function initialize() {
   const cp=coordTable(40320,g1,r=>({...identity(),cp:unrank(r,8)}),c=>rank(c.cp));
   const ep=coordTable(40320,g1,r=>({...identity(),ep:unrank(r,8).concat([8,9,10,11])}),c=>rank(c.ep.slice(0,8)));
   const sp=coordTable(24,g1,r=>({...identity(),ep:[0,1,2,3,4,5,6,7].concat(unrank(r,4).map(x=>x+8))}),c=>rank(c.ep.slice(8)));
-  tables={tw,fl,sl,cp,ep,sp,ts:pairBFS(tw,2187,sl,495,18,sliceGoal),fs:pairBFS(fl,2048,sl,495,18,sliceGoal),cs:pairBFS(cp,40320,sp,24,10,0),es:pairBFS(ep,40320,sp,24,10,0)};
+  tables={tw,fl,sl,cp,ep,sp,tf:pairBFS(tw,2187,fl,2048,18,0),ts:pairBFS(tw,2187,sl,495,18,sliceGoal),fs:pairBFS(fl,2048,sl,495,18,sliceGoal),cs:pairBFS(cp,40320,sp,24,10,0),es:pairBFS(ep,40320,sp,24,10,0)};
   return tables;
 }
 const allowed=(f,last)=>f!==last&&!(last>=3&&f===last-3);
-export function solve(c,{firstOnly=true,nodeBudget=3000000,upperBound=99,phase2Cap=12}={}) {
+const orders=[false,true].map(reverse=>Array.from({length:7},(_,i)=>Array.from({length:18},(_,j)=>reverse?17-j:j).filter(m=>allowed((m/3)|0,i-1))));
+const nextPhase2=Array.from({length:7},(_,i)=>g1.map((_,j)=>j).filter(j=>allowed((g1[j]/3)|0,i-1)));
+export function solve(c,{firstOnly=true,nodeBudget=3000000,upperBound=99,phase2Cap=12,diverse=false,reverse=false}={}) {
   const t=initialize(),path=[],p2=[];let best=null,nodes=0,stop=false;
+  const nextPhase1=orders[+reverse];
   function phase2(a,b,s,left,last) {
     if(++nodes>nodeBudget&&!firstOnly)return false;
-    if(Math.max(t.cs[a*24+s],t.es[b*24+s])>left)return false;
+    if(t.cs[a*24+s]>left||t.es[b*24+s]>left)return false;
     if(left===0)return a===0&&b===0&&s===0;
-    for(let j=0;j<10;j++){const m=g1[j],f=(m/3)|0;if(!allowed(f,last))continue;p2.push(m);if(phase2(t.cp[a*10+j],t.ep[b*10+j],t.sp[s*10+j],left-1,f))return true;p2.pop();}
+    for(const j of nextPhase2[last+1]){const m=g1[j],f=(m/3)|0;p2.push(m);if(phase2(t.cp[a*10+j],t.ep[b*10+j],t.sp[s*10+j],left-1,f))return true;p2.pop();}
     return false;
   }
   function endpoint(depth,last) {
-    let v=c;for(const m of path)v=turn(v,m);
+    // A trailing G1 move can be shifted into phase two without changing length.
+    if(!firstOnly&&diverse&&depth&&g1.includes(path[depth-1]))return;
+    let v=c;for(let i=0;i<depth;i++)v=turn(v,path[i]);
     const a=rank(v.cp),b=rank(v.ep.slice(0,8)),s=rank(v.ep.slice(8));
     const max=Math.min(firstOnly?18:phase2Cap,(best?best.length:upperBound)-depth-1);
     for(let d=Math.max(t.cs[a*24+s],t.es[b*24+s]);d<=max;d++) {
       p2.length=0;
-      if(phase2(a,b,s,d,last)){best=normalize(path.concat(p2));if(firstOnly||best.length<=17)stop=true;return;}
-      if(nodes>nodeBudget&&!firstOnly)return;
+      if(phase2(a,b,s,d,last)){best=normalize(path.slice(0,depth).concat(p2));if(firstOnly||best.length<=17)stop=true;return;}
+      if(!firstOnly&&nodes>nodeBudget)return;
     }
   }
   function phase1(a,b,s,left,last,depth) {
     if(stop||(nodes>nodeBudget&&!firstOnly))return;
     nodes++;
-    if(Math.max(t.ts[a*495+s],t.fs[b*495+s])>left)return;
     if(left===0){if(a===0&&b===0&&s===sliceGoal)endpoint(depth,last);return;}
-    for(let m=0;m<18;m++){const f=(m/3)|0;if(!allowed(f,last))continue;
+    for(const m of nextPhase1[last+1]){const f=(m/3)|0;
       const aa=t.tw[a*18+m],bb=t.fl[b*18+m],ss=t.sl[s*18+m];
-      if(Math.max(t.ts[aa*495+ss],t.fs[bb*495+ss])>left-1)continue;
-      path.push(m);phase1(aa,bb,ss,left-1,f,depth+1);path.pop();
+      if(t.ts[aa*495+ss]>=left||t.fs[bb*495+ss]>=left||(!firstOnly&&t.tf[aa*2048+bb]>=left))continue;
+      path[depth]=m;phase1(aa,bb,ss,left-1,f,depth+1);
       if(stop||(nodes>nodeBudget&&!firstOnly))return;
     }
   }
@@ -159,8 +163,8 @@ function reorient(c,rot) {
   stickers.forEach((st,i)=>out[lookup.get(key(rot(st.p))+'/'+key(rot(st.n)))]=faces[map[faces.indexOf(s[i])]]);
   return {cube:parse(out.join('')),back:map.map((_,i)=>map.indexOf(i))};
 }
-export function solveImproved(c,{nodeBudget=2400000}={}) {
-  let best=solve(c);
+export function solveImproved(c) {
+  let best=null;
   const probes=[];
   const convert=(answer,back,inv)=>{
     let mapped=answer.map(m=>back[(m/3)|0]*3+m%3);
@@ -169,13 +173,20 @@ export function solveImproved(c,{nodeBudget=2400000}={}) {
   };
   for(const rot of rotations)for(let inv=0;inv<2;inv++) {
     const {cube,back}=reorient(inv?inverse(c):c,rot);
-    probes.push({cube,back,inv});
     const candidate=convert(solve(cube),back,inv);
-    if(candidate.length<best.length)best=candidate;
+    probes.push({cube,back,inv});
+    if(!best||candidate.length<best.length)best=candidate;
   }
   for(const {cube,back,inv} of probes) {
     if(best.length<=17)return best;
-    const answer=solve(cube,{firstOnly:false,nodeBudget,upperBound:best.length});
+    const answer=solve(cube,{firstOnly:false,nodeBudget:500000,upperBound:best.length});
+    if(answer){const mapped=convert(answer,back,inv);if(mapped.length<best.length)best=mapped;}
+  }
+  // Fixed allocation: diverse endpoints in the third axis, then the first axis.
+  for(const [i,budget] of [[4,4000000],[5,4000000],[0,3000000]]) {
+    if(best.length<=17||(best.length===18&&i===0))return best;
+    const {cube,back,inv}=probes[i];
+    const answer=solve(cube,{firstOnly:false,nodeBudget:budget,upperBound:best.length,diverse:true});
     if(answer){const mapped=convert(answer,back,inv);if(mapped.length<best.length)best=mapped;}
   }
   return best;
